@@ -33,6 +33,10 @@ def _draft(*, tied=False):
     draft.prefix = ""
     draft.pp_group = SimpleNamespace(is_first_rank=True, is_last_rank=True)
     draft.model = nn.Module()
+    draft.model.config = draft.config
+    draft.model._build_embed_tokens = lambda config: _embedding(
+        config.vocab_size, config.hidden_size
+    )
     draft.model.embed_tokens = mtp.DeferredSharedEmbedding()
     draft.lm_head = draft.model.embed_tokens if tied else mtp.DeferredSharedLMHead()
     return draft
@@ -40,11 +44,7 @@ def _draft(*, tied=False):
 
 class TestMTPEmbeddingSharing(CustomTestCase):
     def setUp(self):
-        self.enterContext(patch.object(mtp, "VocabParallelEmbedding", _embedding))
         self.enterContext(patch.object(mtp, "ParallelLMHead", _head))
-        self.enterContext(
-            patch.object(mtp, "is_dp_attention_enabled", return_value=False)
-        )
         self.enterContext(
             patch.object(
                 mtp,
@@ -67,6 +67,7 @@ class TestMTPEmbeddingSharing(CustomTestCase):
             patch.object(
                 mtp.Qwen3_5ForCausalLMMTP, "own_quant_config", return_value=None
             ),
+            patch.object(mtp, "get_num_fused_shared_experts", return_value=0),
             patch.object(mtp, "GemmaRMSNorm", side_effect=lambda *args: nn.Identity()),
             patch.object(mtp, "LogitsProcessor", return_value=nn.Identity()),
             patch.object(
@@ -91,6 +92,7 @@ class TestMTPEmbeddingSharing(CustomTestCase):
                 target = nn.Module()
                 target.model = nn.Module()
                 target.model.embed_tokens = _embedding(4, 3)
+                target.get_input_embeddings = lambda: target.model.embed_tokens
                 target.lm_head = target.model.embed_tokens if tied else _head(4, 3)
                 worker = SimpleNamespace(
                     target_worker=SimpleNamespace(
@@ -99,6 +101,7 @@ class TestMTPEmbeddingSharing(CustomTestCase):
                     draft_runner=SimpleNamespace(model=draft),
                     hot_token_id=None,
                     speculative_algorithm=SimpleNamespace(is_eagle3=lambda: False),
+                    _maybe_quantize_draft_lm_head=lambda: None,
                     _resolve_shared_embed_and_head=lambda: (
                         target.model.embed_tokens.weight,
                         target.lm_head.weight,
@@ -183,6 +186,7 @@ class TestMTPEmbeddingSharing(CustomTestCase):
             draft_runner=SimpleNamespace(model=draft),
             hot_token_id=None,
             speculative_algorithm=SimpleNamespace(is_eagle3=lambda: False),
+            _maybe_quantize_draft_lm_head=lambda: None,
             _resolve_shared_embed_and_head=lambda: (embed, target.lm_head.weight),
         )
         with patch.object(
@@ -203,6 +207,7 @@ class TestMTPEmbeddingSharing(CustomTestCase):
             draft_runner=SimpleNamespace(model=draft),
             hot_token_id=torch.tensor([1, 3]),
             speculative_algorithm=SimpleNamespace(is_eagle3=lambda: False),
+            _maybe_quantize_draft_lm_head=lambda: None,
             _resolve_shared_embed_and_head=lambda: (embed, target.lm_head.weight),
         )
         eagle_worker_v2.EagleDraftWorker.init_lm_head(worker)
