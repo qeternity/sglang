@@ -6,8 +6,10 @@ import torch
 
 from sglang.srt.layers.quantization.modelopt_quant import (
     ModelOptFp4Config,
+    ModelOptMixedPrecisionConfig,
     ModelOptNvFp4EmbeddingMethod,
 )
+from sglang.srt.layers.vocab_parallel_embedding import VocabParallelEmbedding
 from sglang.test.ci.ci_register import register_cpu_ci
 from sglang.test.test_utils import CustomTestCase
 
@@ -82,6 +84,39 @@ class TestNvFp4Embedding(CustomTestCase):
                 is_checkpoint_nvfp4_serialized=True, group_size=GROUP_SIZE
             )
         )
+
+    def test_w4a16_mixed_precision_loads_packed_embedding(self):
+        prefix = "model.embed_tokens"
+        config = ModelOptMixedPrecisionConfig.from_config(
+            {
+                "quant_algo": "MIXED_PRECISION",
+                "packed_modules_mapping": {},
+                "quantized_layers": {
+                    prefix: {"quant_algo": "W4A16_NVFP4", "group_size": GROUP_SIZE},
+                },
+            }
+        )
+        layer = VocabParallelEmbedding(
+            2,
+            GROUP_SIZE,
+            params_dtype=torch.bfloat16,
+            padding_size=2,
+            quant_config=config,
+            prefix=prefix,
+            enable_tp=False,
+        )
+        weights = {
+            "weight": torch.full((2, GROUP_SIZE // 2), 0x32, dtype=torch.uint8),
+            "weight_scale": torch.full((2, 1), 2.0).to(torch.float8_e4m3fn),
+            "weight_scale_2": torch.tensor(0.5),
+        }
+        for name, tensor in weights.items():
+            param = getattr(layer, name)
+            param.weight_loader(param, tensor)
+
+        expected = torch.tensor([[1.0, 1.5] * (GROUP_SIZE // 2)], dtype=torch.bfloat16)
+        output = layer.quant_method.embedding(layer, torch.tensor([1]))
+        torch.testing.assert_close(output, expected)
 
     def test_matches_reference_dequant(self):
         vocab_size, hidden_size = 24, 64
