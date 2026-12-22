@@ -16,7 +16,8 @@ register_cpu_ci(est_time=2, suite="base-a-test-cpu")
 class TestLanguageModelOnlyWeightLoading(CustomTestCase):
     def test_dense_loader_skips_visual_weights(self):
         model = SimpleNamespace(
-            language_model_only=True,
+            visual=None,
+            is_unused_checkpoint_weight=Qwen3_5ForConditionalGeneration.is_unused_checkpoint_weight,
             pooler=None,
             named_parameters=lambda **_: (),
         )
@@ -32,7 +33,8 @@ class TestLanguageModelOnlyWeightLoading(CustomTestCase):
         model = SimpleNamespace(
             config=SimpleNamespace(num_experts=0),
             enable_shared_expert_fusion=False,
-            language_model_only=True,
+            visual=None,
+            is_unused_checkpoint_weight=Qwen3_5MoeForConditionalGeneration.is_unused_checkpoint_weight,
             model=SimpleNamespace(start_layer=0, end_layer=0, layers=[]),
             named_parameters=lambda **_: (),
         )
